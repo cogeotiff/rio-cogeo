@@ -400,6 +400,8 @@ def cog_translate(  # noqa: C901
 
                 for i, b in enumerate(src_indexes):
                     tmp_dst.set_band_description(i + 1, src_dst.descriptions[b - 1])
+                    if src_dst.units[b - 1]:
+                        tmp_dst.set_band_unit(i + 1, src_dst.units[b - 1])
                     if forward_band_tags:
                         tmp_dst.update_tags(bidx=i + 1, **src_dst.tags(b))
 
