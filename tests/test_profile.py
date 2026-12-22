@@ -1,8 +1,11 @@
 """tests rio_cogeo.profiles."""
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
 import pytest
 
-from rio_cogeo.profiles import cog_profiles
+from rio_cogeo.profiles import COGProfiles, DEFLATEProfile, cog_profiles
 
 
 def test_profiles_jpeg():
@@ -127,3 +130,53 @@ def test_profiles_error():
     """Should raise an error on key not found."""
     with pytest.raises(KeyError):
         cog_profiles.get("something")
+
+
+def test_profiles_get_keeps_the_template_visible_during_copy():
+    """Copying a shared profile never changes what a concurrent reader sees."""
+    started = Event()
+    resume = Event()
+
+    class ObservedDeflate(DEFLATEProfile):
+        def __copy__(self):
+            started.set()
+            if not resume.wait(5):
+                raise RuntimeError("profile reader did not release the copy")
+            return super().__copy__()
+
+    profiles = COGProfiles()
+    template = ObservedDeflate()
+    profiles["deflate"] = template
+    expected = dict(template)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        pending = executor.submit(profiles.get, "DEFLATE")
+        try:
+            assert started.wait(5)
+            visible_during_copy = dict(template)
+        finally:
+            resume.set()
+        cloned = pending.result(timeout=5)
+
+    assert visible_during_copy == expected
+    assert type(cloned) is ObservedDeflate
+    assert dict(cloned) == expected
+    cloned["blockxsize"] = 256
+    assert dict(template) == expected
+
+
+def test_profiles_get_honors_custom_copy_and_plain_mappings():
+    """Custom entries still control copying and can contain plain dictionaries."""
+
+    class CustomProfile(DEFLATEProfile):
+        def copy(self):
+            return {"custom": True}
+
+    profiles = COGProfiles()
+    profiles["custom"] = CustomProfile()
+    profiles["plain"] = {"blockxsize": 256}
+
+    assert profiles.get("CUSTOM") == {"custom": True}
+    clone = profiles.get("PLAIN")
+    clone["blockxsize"] = 512
+    assert profiles["plain"]["blockxsize"] == 256
+
