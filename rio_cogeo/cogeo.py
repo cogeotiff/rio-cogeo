@@ -474,6 +474,23 @@ def cog_translate(  # noqa: C901
                     copy(tmp_dst, dst_path, copy_src_overviews=True, **dst_kwargs)
 
 
+def _is_tiled(src: DatasetReader) -> bool:
+    """Check if the first band is internally tiled."""
+    if not src.block_shapes:
+        return True
+
+    height, width = src.block_shapes[0]
+    if width != src.width:
+        return True
+
+    # A tile can be as wide as the image. Such a block is square and its side is
+    # a multiple of 16. One square block larger than 1024px which covers the
+    # whole height is reported as a strip.
+    return (
+        height == width and width % 16 == 0 and (height < src.height or width <= 1024)
+    )
+
+
 def cog_validate(  # noqa: C901
     src_path: Union[str, pathlib.PurePath],
     strict: bool = False,
@@ -532,7 +549,7 @@ def cog_validate(  # noqa: C901
 
             overviews = src.overviews(1)
             if src.width > 512 or src.height > 512:
-                if src.block_shapes and src.block_shapes[0][1] == src.width:
+                if not _is_tiled(src):
                     errors.append(
                         "The file is greater than 512xH or 512xW, but is not tiled"
                     )
@@ -689,10 +706,7 @@ def cog_validate(  # noqa: C901
         for ix, _dec in enumerate(overviews):
             with rasterio.open(src_path, OVERVIEW_LEVEL=ix) as ovr_dst:
                 if ovr_dst.width > 512 or ovr_dst.height > 512:
-                    if (
-                        ovr_dst.block_shapes
-                        and ovr_dst.block_shapes[0][1] == ovr_dst.width
-                    ):
+                    if not _is_tiled(ovr_dst):
                         errors.append("Overview of index {} is not tiled".format(ix))
 
     if warnings and not quiet:
@@ -784,7 +798,7 @@ def cog_info(
                 Bands=src_dst.count,
                 Width=src_dst.width,
                 Height=src_dst.height,
-                Tiled=(src_dst.block_shapes[0][1] != src_dst.width),
+                Tiled=_is_tiled(src_dst),
                 Dtype=src_dst.dtypes[0],
                 Interleave=(
                     src_dst.interleaving.value if src_dst.interleaving else "UNKNOWN"

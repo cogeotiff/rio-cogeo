@@ -2,11 +2,14 @@
 
 import os
 
+import numpy
 import pytest
+import rasterio
 from click.testing import CliRunner
 from rasterio.errors import NotGeoreferencedWarning
+from rasterio.transform import from_origin
 
-from rio_cogeo.cogeo import cog_translate, cog_validate
+from rio_cogeo.cogeo import cog_info, cog_translate, cog_validate
 from rio_cogeo.profiles import cog_profiles
 
 fixture_dir = os.path.join(os.path.dirname(__file__), "fixtures")
@@ -164,3 +167,33 @@ def test_cog_validate_config(monkeypatch):
             raster_external, config={"GDAL_DISABLE_READDIR_ON_OPEN": "FALSE"}
         )[1][0]
     )
+
+
+@pytest.mark.parametrize(
+    "width,height,blocksize",
+    [(512, 2000, 512), (2048, 3000, 512), (4096, 4096, 1024)],
+)
+def test_cog_validate_single_tile_column(tmp_path, width, height, blocksize):
+    """A tile as wide as the image or an overview is not a strip."""
+    profile = cog_profiles.get("deflate")
+    profile.update({"blockxsize": blocksize, "blockysize": blocksize})
+    src_path = tmp_path / "raw.tif"
+    with rasterio.open(
+        src_path,
+        "w",
+        driver="GTiff",
+        width=width,
+        height=height,
+        count=1,
+        dtype="uint8",
+        crs="epsg:3857",
+        transform=from_origin(0, 0, 1, 1),
+    ) as dst:
+        dst.write(numpy.ones((1, height, width), dtype="uint8"))
+
+    cog_path = tmp_path / "cog.tif"
+    cog_translate(src_path, cog_path, profile, quiet=True)
+    is_valid, errors, _ = cog_validate(cog_path)
+    assert is_valid
+    assert not errors
+    assert cog_info(cog_path).Profile.Tiled
