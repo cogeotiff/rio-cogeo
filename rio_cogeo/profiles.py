@@ -1,6 +1,8 @@
 """rio_cogeo.profiles: CloudOptimized profiles."""
 
 import warnings
+from collections import UserDict
+from copy import copy
 
 from rasterio.profiles import Profile
 
@@ -185,7 +187,16 @@ class COGProfiles(dict):
                 stacklevel=2,
             )
 
-        return self[key].copy()
+        profile = self[key]
+        copy_method = profile.copy
+        if (
+            isinstance(profile, Profile)
+            and getattr(copy_method, "__func__", None) is UserDict.copy
+        ):
+            # UserDict.copy() mutates the source mapping until the copy is made.
+            # The copy protocol already creates a separate shallow data dict.
+            return copy(profile)
+        return copy_method()
 
 
 cog_profiles = COGProfiles()
