@@ -11,12 +11,14 @@ import rasterio
 from click.testing import CliRunner
 from cogdumper.cog_tiles import COGTiff
 from cogdumper.filedumper import Reader as FileReader
+from rasterio.io import MemoryFile
+from rasterio.transform import from_origin
 from rasterio.warp import transform_bounds
 from rasterio.windows import from_bounds
 
 from rio_cogeo.cogeo import cog_translate
 from rio_cogeo.profiles import cog_profiles
-from rio_cogeo.utils import get_zooms
+from rio_cogeo.utils import get_web_optimized_params, get_zooms
 
 from .conftest import requires_gdal31, requires_gdal35
 
@@ -25,6 +27,9 @@ raster_path_north = os.path.join(
     os.path.dirname(__file__), "fixtures", "image_north.tif"
 )
 raster_geos = os.path.join(os.path.dirname(__file__), "fixtures", "image_geos.tif")
+raster_web_z5_z11 = os.path.join(
+    os.path.dirname(__file__), "fixtures", "image_web_z5_z11.tif"
+)
 
 
 def test_cog_translate_webZooms():
@@ -473,3 +478,39 @@ def test_web_optimized_arg_warning():
                 quiet=True,
                 web_optimized=True,
             )
+
+
+def test_web_optimized_params_aligned_input():
+    """No padding should be added to a raster aligned with the grid."""
+    with rasterio.open(raster_web_z5_z11) as src_dst:
+        params = get_web_optimized_params(src_dst)
+        assert (params["width"], params["height"]) == (8448, 8448)
+        assert params["transform"].almost_equals(src_dst.transform)
+
+
+def test_cog_translate_web_aligned_input(tmp_path):
+    """Shape and bounds of an aligned raster should not change."""
+    tms = morecantile.tms.get("WebMercatorQuad")
+    bounds = tms.xy_bounds(morecantile.Tile(100, 200, 12))
+    res = tms.matrix(12).cellSize
+    profile = cog_profiles.get("deflate")
+    profile.update({"blockxsize": 256, "blockysize": 256})
+    with MemoryFile() as memfile:
+        with memfile.open(
+            driver="GTiff",
+            width=512,
+            height=512,
+            count=1,
+            dtype="uint8",
+            crs=tms.rasterio_crs,
+            transform=from_origin(bounds.left, bounds.top, res, res),
+        ) as src_dst:
+            src_dst.write(numpy.ones((1, 512, 512), dtype="uint8"))
+
+        with memfile.open() as src_dst:
+            cog_translate(src_dst, tmp_path / "cog.tif", profile, quiet=True, tms=tms)
+            expected = src_dst.bounds
+
+    with rasterio.open(tmp_path / "cog.tif") as out_dst:
+        assert out_dst.shape == (512, 512)
+        assert out_dst.bounds == pytest.approx(expected)
