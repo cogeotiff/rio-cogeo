@@ -119,17 +119,20 @@ def get_web_optimized_params(
     aligned_levels = aligned_levels or 0
     base_zoom = max_zoom - aligned_levels
 
-    # find new raster bounds (bounds of UL tile / LR tile)
-    ul_tile = tms._tile(bounds[0], bounds[3], base_zoom)
-    w, _, _, n = tms.xy_bounds(ul_tile)
-
     # The output resolution should match the TMS resolution at MaxZoom
     vrt_res = tms.matrix(max_zoom).cellSize
+
+    # find new raster bounds (bounds of UL tile / LR tile)
+    # The bounds are moved inward so that an edge on a tile boundary, or off it
+    # by a floating point error, does not add a row or a column of tiles.
+    eps = 1e-3 * vrt_res
+    ul_tile = tms._tile(bounds[0] + eps, bounds[3] - eps, base_zoom)
+    w, _, _, n = tms.xy_bounds(ul_tile)
 
     # Output transform is built from the origin (UL tile) and output resolution
     vrt_transform = Affine(vrt_res, 0, w, 0, -vrt_res, n)
 
-    lr_tile = tms._tile(bounds[2], bounds[1], base_zoom)
+    lr_tile = tms._tile(bounds[2] - eps, bounds[1] + eps, base_zoom)
     e, _, _, s = tms.xy_bounds(
         morecantile.Tile(lr_tile.x + 1, lr_tile.y + 1, lr_tile.z)
     )
