@@ -493,6 +493,29 @@ def test_cog_translate_forward_scales(runner):
             assert src.offsets == offs
 
 
+@pytest.mark.parametrize("indexes,units", [(None, ("m", "K")), ((2,), ("K",))])
+def test_cog_translate_forward_units(tmp_path, indexes, units):
+    """Band units should be passed to the output file."""
+    with MemoryFile() as memfile:
+        with memfile.open(
+            driver="GTiff", width=64, height=64, count=2, dtype="float32"
+        ) as src_dst:
+            src_dst.write(numpy.ones((2, 64, 64), dtype="float32"))
+            src_dst.units = ("m", "K")
+
+        with memfile.open() as src_dst:
+            cog_translate(
+                src_dst,
+                tmp_path / "cogeo.tif",
+                deflate_profile,
+                indexes=indexes,
+                quiet=True,
+            )
+
+    with rasterio.open(tmp_path / "cogeo.tif") as out_dst:
+        assert out_dst.units == units
+
+
 def test_cog_translate_forward_cmap(runner):
     """Colormap should be passed to the output file."""
     with runner.isolated_filesystem():
